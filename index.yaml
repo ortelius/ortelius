@@ -2,6 +2,17 @@ apiVersion: v1
 entries:
   ortelius:
   - apiVersion: v2
+    appVersion: 12.0.547
+    created: "2026-12-04T18:51:15.331523449Z"
+    description: Post-Deployment Vulnerability Detection Backend
+    digest: 090299603a555680e91419d3a634c2226a6b4590162fc72b21bd6f3ad5527d43
+    icon: https://ortelius.github.io/ortelius-charts/logo.png
+    name: ortelius
+    type: application
+    urls:
+    - https://github.com/ortelius/ortelius/releases/download/v12.0.547/ortelius-12.0.547.tgz
+    version: 12.0.547
+  - apiVersion: v2
     appVersion: 12.0.546
     created: "2026-12-04T17:07:24.624701063Z"
     description: Post-Deployment Vulnerability Detection Backend
@@ -870,4 +881,4 @@ entries:
     urls:
     - https://github.com/ortelius/ortelius/releases/download/v12.0.460/ortelius-12.0.460.tgz
     version: 12.0.460
-generated: "2026-12-04T17:07:24.624278775Z"
+generated: "2026-12-04T18:51:15.331144541Z"
