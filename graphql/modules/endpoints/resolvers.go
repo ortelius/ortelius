@@ -437,22 +437,41 @@ func ResolveSyncedEndpoints(db database.DBConnection, limit int, org string) ([]
 	// STEP 1: Inventory Query
 	// ========================================================================
 	inventoryQuery := `
+		// Distinct release names come from the release name index (small),
+		// not from scanning every sync row.
+		LET allNames = (FOR r IN release COLLECT n = r.name RETURN n)
+
 		FOR endpoint IN endpoint
+			// Release names this endpoint has ever synced: one index-only
+			// existence probe per name on (release_name, endpoint_name, synced_at).
+			LET releaseNames = (
+				FOR n IN allNames
+					FILTER LENGTH(
+						FOR s IN sync OPTIONS { indexHint: "sync_endpoint_release_synced" }
+							FILTER s.release_name == n AND s.endpoint_name == endpoint.name
+							LIMIT 1
+							RETURN 1
+					) > 0
+					RETURN n
+			)
+
 			// Gate endpoint inclusion on having at least one release from the
-			// requested org. COLLECT first to deduplicate, then check org.
+			// requested org. Latest sync per release is read via the index.
 			LET orgReleases = (
-				FOR sync IN sync
-					FILTER sync.endpoint_name == endpoint.name
-					COLLECT releaseName = sync.release_name INTO groups = sync
-					LET version = (
-						FOR s IN groups SORT s.synced_at DESC LIMIT 1 RETURN s.release_version
-					)[0]
-					LET r = (
+				FOR rn IN releaseNames
+					LET ver = FIRST(
+						FOR s IN sync OPTIONS { indexHint: "sync_endpoint_release_synced" }
+							FILTER s.release_name == rn AND s.endpoint_name == endpoint.name
+							SORT s.release_name DESC, s.endpoint_name DESC, s.synced_at DESC
+							LIMIT 1
+							RETURN s.release_version
+					)
+					LET r = FIRST(
 						FOR r IN release
-							FILTER r.name == releaseName AND r.version == version
+							FILTER r.name == rn AND r.version == ver
 							LIMIT 1
 							RETURN r
-					)[0]
+					)
 					FILTER r != null AND (@org == "" OR LOWER(r.org) == LOWER(@org))
 					LIMIT 1
 					RETURN 1
@@ -461,37 +480,32 @@ func ResolveSyncedEndpoints(db database.DBConnection, limit int, org string) ([]
 			LIMIT @limit
 
 			// Services list filtered to only the org's releases.
-			// Org filter applied AFTER COLLECT to avoid duplicates.
+			// SORT lists every index field in index order so the optimizer
+			// drops the SortNode and LIMIT stops after 2 index entries.
 			LET services = (
-				FOR sync IN sync
-					FILTER sync.endpoint_name == endpoint.name
-					COLLECT releaseName = sync.release_name INTO groups = sync
-
-					LET sortedSyncs = (
-						FOR s IN groups
-							SORT s.synced_at DESC
-							RETURN {
-								version: s.release_version,
-								synced_at: s.synced_at
-							}
+				FOR rn IN releaseNames
+					LET top2 = (
+						FOR s IN sync OPTIONS { indexHint: "sync_endpoint_release_synced" }
+							FILTER s.release_name == rn AND s.endpoint_name == endpoint.name
+							SORT s.release_name DESC, s.endpoint_name DESC, s.synced_at DESC
+							LIMIT 2
+							RETURN { version: s.release_version, synced_at: s.synced_at }
 					)
+					LET current = top2[0]
+					LET previous = LENGTH(top2) > 1 ? top2[1] : null
 
-					LET current = sortedSyncs[0]
-					LET previous = LENGTH(sortedSyncs) > 1 ? sortedSyncs[1] : null
-
-					LET latestReleaseDoc = (
+					LET latestReleaseDoc = FIRST(
 						FOR r IN release
-							FILTER r.name == releaseName AND r.version == current.version
+							FILTER r.name == rn AND r.version == current.version
 							LIMIT 1
 							RETURN r
-					)[0]
+					)
 
-					// Org filter applied here, after COLLECT, against the resolved doc
 					FILTER latestReleaseDoc != null
 					FILTER @org == "" OR LOWER(latestReleaseDoc.org) == LOWER(@org)
 
 					RETURN {
-						name: releaseName,
+						name: rn,
 						current: current,
 						previous: previous
 					}
