@@ -193,6 +193,7 @@ func ResolveAffectedEndpoints(db database.DBConnection, name, version string) ([
 	}
 	return endpoints, nil
 }
+
 // ResolveAffectedReleases updated to count unique CVE ID + Package combinations.
 func ResolveAffectedReleases(db database.DBConnection, severity string, org string) ([]interface{}, error) {
 	ctx := context.Background()
@@ -595,13 +596,14 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 			)
 
 			LET cveMatches = (
-				FOR cve, edge IN 1..1 OUTBOUND latest release2cve
-					FILTER severityThreshold == 0.0 OR cve.database_specific.cvss_base_score >= severityThreshold
+				FOR e IN release2cve
+					FILTER e._from == latest._id
+					FILTER severityThreshold == 0.0 OR e.cvss_base_score >= severityThreshold
 					RETURN {
-						cveId: cve.id,
-						package: edge.package_purl,
-						severity: cve.database_specific.severity_rating,
-						score: cve.database_specific.cvss_base_score
+						cveId: e.cve_id,
+						package: e.package_purl,
+						severity: e.severity_rating,
+						score: e.cvss_base_score
 					}
 			)
 
@@ -620,8 +622,9 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 
 			LET prevVulnCount = previous != null
 				? LENGTH(
-					FOR cve, edge IN 1..1 OUTBOUND previous release2cve
-						COLLECT cveId = cve.id, package = edge.package_purl
+					FOR e IN release2cve
+						FILTER e._from == previous._id
+						COLLECT cveId = e.cve_id, package = e.package_purl
 						RETURN 1
 				)
 				: null

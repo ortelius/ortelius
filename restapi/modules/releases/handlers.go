@@ -589,6 +589,8 @@ func LinkReleaseToExistingCVEs(ctx context.Context, db database.DBConnection, re
 							release_id: r._id,
 							cve_id: cve._id,
 							cve_doc_id: cve.id,
+						cve_severity: cve.database_specific.severity_rating,
+						cve_score: cve.database_specific.cvss_base_score,
 							package_purl_full: sbomEdge.full_purl,
 							package_purl_base: purl.purl,
 							package_version: sbomEdge.version,
@@ -662,13 +664,15 @@ func buildRelease2CVEEdges(ctx context.Context, db database.DBConnection, cursor
 	var edgesToInsert []map[string]interface{}
 
 	type Candidate struct {
-		ReleaseID       string `json:"release_id"`
-		CveID           string `json:"cve_id"`
-		CveDocID        string `json:"cve_doc_id"`
-		PackagePurlFull string `json:"package_purl_full"`
-		PackagePurlBase string `json:"package_purl_base"`
-		PackageVersion  string `json:"package_version"`
-		NeedsValidation bool   `json:"needs_validation"`
+		ReleaseID       string      `json:"release_id"`
+		CveID           string      `json:"cve_id"`
+		CveDocID        string      `json:"cve_doc_id"`
+		CveSeverity     interface{} `json:"cve_severity"`
+		CveScore        interface{} `json:"cve_score"`
+		PackagePurlFull string      `json:"package_purl_full"`
+		PackagePurlBase string      `json:"package_purl_base"`
+		PackageVersion  string      `json:"package_version"`
+		NeedsValidation bool        `json:"needs_validation"`
 	}
 
 	var candidates []Candidate
@@ -756,6 +760,9 @@ func buildRelease2CVEEdges(ctx context.Context, db database.DBConnection, cursor
 			"_to":             cand.CveID,
 			"type":            "static_analysis",
 			"package_purl":    cand.PackagePurlFull,
+			"cve_id":          cand.CveDocID,
+			"severity_rating": cand.CveSeverity,
+			"cvss_base_score": cand.CveScore,
 			"package_base":    cand.PackagePurlBase,
 			"package_version": cand.PackageVersion,
 			"created_at":      now,
@@ -809,6 +816,8 @@ func linkOneCVEToExistingReleases(ctx context.Context, db database.DBConnection,
 						release_id: r._id,
 						cve_id: cve._id,
 						cve_doc_id: cve.id,
+						cve_severity: cve.database_specific.severity_rating,
+						cve_score: cve.database_specific.cvss_base_score,
 						package_purl_full: sbomEdge.full_purl,
 						package_purl_base: purl.purl,
 						package_version: sbomEdge.version,

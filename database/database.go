@@ -31,7 +31,8 @@ type indexConfig struct {
 	IdxName    string
 	IdxField   []string // Supported multiple fields for composite indexes
 	Unique     bool
-	Sparse     bool // skip documents where the indexed attribute is missing or null
+	Sparse     bool     // skip documents where the indexed attribute is missing or null
+	Stored     []string // storedValues: extra attributes kept in the index so queries can be index-only
 }
 
 var initDone = false          // has the data been initialized
@@ -312,6 +313,10 @@ func InitializeDatabase() DBConnection {
 		// Compound indexes whose first field is _from or _to are still
 		// worthwhile when they cover extra fields, as below.
 		{Collection: "sbom2purl", IdxName: "idx_sbom2purl_from_full_purl", IdxField: []string{"_from", "full_purl"}, Unique: false},
+		// Covers the release2cve reads in ResolveOrgAggregatedReleases: all fields are
+		// stored on the edge, so no cve vertex fetch and no edge document lookup.
+		{Collection: "release2cve", IdxName: "idx_release2cve_from_cover", IdxField: []string{"_from"}, Unique: false,
+			Stored: []string{"_to", "package_purl", "cve_id", "severity_rating", "cvss_base_score"}},
 	}
 
 	for _, idx := range idxList {
@@ -336,9 +341,10 @@ func InitializeDatabase() DBConnection {
 				sparse = True
 			}
 			indexOptions := arangodb.CreatePersistentIndexOptions{
-				Unique: &unique,
-				Sparse: &sparse,
-				Name:   idx.IdxName,
+				Unique:       &unique,
+				Sparse:       &sparse,
+				Name:         idx.IdxName,
+				StoredValues: idx.Stored,
 			}
 			_, _, err = collections[idx.Collection].EnsurePersistentIndex(ctx, idx.IdxField, &indexOptions)
 			if err != nil {
