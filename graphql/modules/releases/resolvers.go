@@ -596,7 +596,7 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 			)
 
 			LET cveMatches = (
-				FOR e IN release2cve
+				FOR e IN release2cve OPTIONS { indexHint: "idx_release2cve_from_cover" }
 					FILTER e._from == latest._id
 					FILTER severityThreshold == 0.0 OR e.cvss_base_score >= severityThreshold
 					RETURN {
@@ -609,38 +609,27 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 
 			LET uniqueMatches = (
 				FOR m IN cveMatches
-					COLLECT cveId = m.cveId, package = m.package INTO g = m
-					LET severity = g[0].severity
+					COLLECT cveId = m.cveId, package = m.package, severity = m.severity
 					RETURN { cveId, package, severity }
 			)
 
-			LET severity_counts = (
+			LET sev = FIRST(
 				FOR m IN uniqueMatches
-					COLLECT severity = m.severity WITH COUNT INTO count
-					RETURN { severity, count }
+					COLLECT AGGREGATE c = SUM(m.severity == "CRITICAL" ? 1 : 0),
+					                  h = SUM(m.severity == "HIGH" ? 1 : 0),
+					                  md = SUM(m.severity == "MEDIUM" ? 1 : 0),
+					                  l = SUM(m.severity == "LOW" ? 1 : 0)
+					RETURN { c, h, md, l }
 			)
 
 			LET prevVulnCount = previous != null
 				? LENGTH(
-					FOR e IN release2cve
+					FOR e IN release2cve OPTIONS { indexHint: "idx_release2cve_from_cover" }
 						FILTER e._from == previous._id
 						COLLECT cveId = e.cve_id, package = e.package_purl
 						RETURN 1
 				)
 				: null
-
-			LET critical_count = SUM(
-				FOR sc IN severity_counts FILTER sc.severity == "CRITICAL" RETURN sc.count
-			)
-			LET high_count = SUM(
-				FOR sc IN severity_counts FILTER sc.severity == "HIGH" RETURN sc.count
-			)
-			LET medium_count = SUM(
-				FOR sc IN severity_counts FILTER sc.severity == "MEDIUM" RETURN sc.count
-			)
-			LET low_count = SUM(
-				FOR sc IN severity_counts FILTER sc.severity == "LOW" RETURN sc.count
-			)
 
 			LET row = {
 				total_versions,
@@ -651,10 +640,10 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 				vulnerability_count_delta: prevVulnCount != null ? (LENGTH(uniqueMatches) - prevVulnCount) : null,
 				max_severity: LENGTH(cveMatches) > 0 ? MAX(cveMatches[*].score) : 0,
 				scorecard_score: latest.openssf_scorecard_score,
-				critical_count,
-				high_count,
-				medium_count,
-				low_count
+				critical_count: sev.c || 0,
+				high_count: sev.h || 0,
+				medium_count: sev.md || 0,
+				low_count: sev.l || 0
 			}
 
 			COLLECT org2 = latest.org INTO rows = row
