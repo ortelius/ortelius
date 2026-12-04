@@ -351,59 +351,62 @@ func ResolveDashboardGlobalStatus(db database.DBConnection, _ int, org string) (
 	query := `
 		// now_ts/window_ts as ISO-8601 UTC strings (DATE_ISO8601 always emits
 		// a Z-suffixed string), computed from a single DATE_NOW() read. Kept
-		// as strings -- not numbers -- so the sync.synced_at filter below can
-		// compare raw string-to-string and be satisfied by the sync_synced_at
-		// index (forced via indexHint below). Raw comparison is safe because
-		// synced_at is verified consistently UTC/Z-suffixed (94,819/94,819
-		// rows as of 2026-09-01).
+		// as strings so sync.synced_at compares string-to-string against the
+		// index. synced_at is consistently UTC/Z-suffixed.
 		//
-		// Perf note (2026-09-01): without forceIndexHint, the optimizer did
-		// not pick sync_synced_at on its own and this filter fell back to a
-		// full scan -- confirmed via two earlier profiling attempts (11.65s
-		// and an inconclusive 4.50s where the index still wasn't listed as
-		// used). With the hint, sync_synced_at genuinely drives a range seek
-		// (profiled Filtered: 0, vs ~27k discarded per pass without it),
-		// landing at 2.01s vs 5.03s for the DATE_TIMESTAMP()-wrapped numeric
-		// version this replaced. forceIndexHint also means this errors loudly
-		// instead of silently degrading if the index is ever dropped.
+		// Perf note (2026-12-04): the previous version range-scanned sync_synced_at
+		// for each timestamp (~117k rows per pass) and materialized every document
+		// to read endpoint_name/release_name (4.7s). Now: build the distinct
+		// (release, endpoint) pairs once, then do one backward seek per pair per
+		// timestamp on sync_endpoint_release_synced. Profiled 4.70s -> 0.51s.
 		LET now_ts = DATE_ISO8601(DATE_NOW())
 		LET window_ts = DATE_ISO8601(DATE_SUBTRACT(DATE_NOW(), @windowDays, "day"))
 
-		// Org-scoped releases, computed ONCE — doesn't depend on ts, so this
-		// replaces a per-row correlated release lookup that ran once per sync
-		// row per timestamp pass (324,351 items, 10.3s combined in profiling)
-		// with a single small precomputed set reused by both passes.
+		// Org-scoped releases, computed ONCE.
 		LET orgReleases = (
 			FOR r IN release
 				FILTER @org == "" OR r.org == @org
 				RETURN { name: r.name, version: r.version }
 		)
 
+		// Distinct release names from the release name index (small), crossed with
+		// endpoints; each pair is verified with an index-only existence probe.
+		// COLLECT over the two-field sync index prefix does not use a distinct
+		// index scan, so it read all sync index entries.
+		LET allNames = (FOR r IN release COLLECT n = r.name RETURN n)
+		LET pairs = (
+			FOR n IN allNames
+				FOR e IN endpoint
+					FILTER LENGTH(
+						FOR s IN sync OPTIONS { indexHint: "sync_endpoint_release_synced" }
+							FILTER s.release_name == n AND s.endpoint_name == e.name
+							LIMIT 1
+							RETURN 1
+					) > 0
+					RETURN { rel: n, ep: e.name }
+		)
+
+		// Latest sync per pair at or before ts: SORT lists every index field in
+		// index order so the optimizer drops the SortNode and LIMIT 1 stops after
+		// one index entry. forceIndexHint errors loudly if the index is dropped.
 		LET get_active_state = (FOR ts IN [now_ts, window_ts]
 			RETURN (
-				FOR sync IN sync
-					OPTIONS { indexHint: "sync_synced_at", forceIndexHint: true }
-					FILTER sync.synced_at <= ts
-
-					COLLECT endpoint = sync.endpoint_name, release = sync.release_name
-					AGGREGATE latest_synced = MAX(sync.synced_at)
-					LET version = FIRST(
-						FOR s IN sync
-							FILTER s.release_name == release
-							AND s.endpoint_name == endpoint
-							AND s.synced_at == latest_synced
+				FOR p IN pairs
+					LET latest = FIRST(
+						FOR s IN sync OPTIONS { indexHint: "sync_endpoint_release_synced", forceIndexHint: true }
+							FILTER s.release_name == p.rel AND s.endpoint_name == p.ep AND s.synced_at <= ts
+							SORT s.release_name DESC, s.endpoint_name DESC, s.synced_at DESC
 							LIMIT 1
-							RETURN s.release_version
+							RETURN { v: s.release_version }
 					)
+					FILTER latest != null
 
-					// Org filter applied once per group, not once per raw sync row
-					FILTER @org == "" OR { name: release, version } IN orgReleases
+					// Org filter applied once per pair, not once per raw sync row
+					FILTER @org == "" OR { name: p.rel, version: latest.v } IN orgReleases
 
-					// snapshot_ts stays numeric (DATE_TIMESTAMP) for the
-					// downstream cve_lifecycle comparisons in previous_cves,
-					// computed once per surviving group here -- not per raw
-					// sync row, so this stays cheap.
-					RETURN { endpoint, release, version, snapshot_ts: DATE_TIMESTAMP(ts) }
+					// snapshot_ts stays numeric (DATE_TIMESTAMP) for the downstream
+					// cve_lifecycle comparisons in previous_cves.
+					RETURN { endpoint: p.ep, release: p.rel, version: latest.v, snapshot_ts: DATE_TIMESTAMP(ts) }
 			)
 		)
 
