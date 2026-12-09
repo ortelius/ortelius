@@ -698,6 +698,20 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 		results = append(results, result)
 	}
 
+	// Attach post-deployment exposure. Failure here must not break the page:
+	// the UI falls back to the org's open totals when post_deployment is absent.
+	if pdByOrg, pdErr := resolveOrgPostDeployment(ctx, db); pdErr == nil {
+		for _, r := range results {
+			if row, ok := r.(map[string]interface{}); ok {
+				if name, ok := row["org_name"].(string); ok {
+					if pd, found := pdByOrg[name]; found {
+						row["post_deployment"] = pd
+					}
+				}
+			}
+		}
+	}
+
 	// Find system_tracked_repos owners that have no release records yet.
 	pendingQuery := `
 		LET system_pending = (
@@ -792,6 +806,103 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 	}
 
 	return results, nil
+}
+
+// resolveOrgPostDeployment returns per-org post-deployment exposure: open
+// vulnerabilities (cve_lifecycle.disclosed_after_deployment) on the latest
+// version synced to each endpoint, using the same definition as the dashboard.
+// Orgs with no synced deployments are omitted. known_exploited and
+// fixes_available have no data source yet and are returned as nil.
+func resolveOrgPostDeployment(ctx context.Context, db database.DBConnection) (map[string]map[string]interface{}, error) {
+	query := `
+		LET release_org = MERGE(
+			FOR r IN release
+				FILTER r.org != null
+				RETURN { [CONCAT(r.name, "@", r.version)]: r.org }
+		)
+
+		LET snaps = (
+			FOR s IN sync
+				COLLECT release = s.release_name, endpoint = s.endpoint_name
+				AGGREGATE latest = MAX(s.synced_at)
+				LET version = FIRST(
+					FOR s2 IN sync
+						FILTER s2.release_name == release
+						AND s2.endpoint_name == endpoint
+						AND s2.synced_at == latest
+						LIMIT 1
+						RETURN s2.release_version
+				)
+				LET org = release_org[CONCAT(release, "@", version)]
+				FILTER org != null
+				RETURN { org, release, endpoint, version, latest }
+		)
+
+		LET open_new = (
+			FOR a IN snaps
+				FOR l IN cve_lifecycle
+					FILTER l.endpoint_name == a.endpoint
+					AND l.release_name == a.release
+					AND l.introduced_version == a.version
+					FILTER l.endpoint_name != "_release_tracking_"
+					FILTER l.is_remediated == false
+					FILTER l.disclosed_after_deployment == true
+					RETURN {
+						org: a.org,
+						endpoint: a.endpoint,
+						cve_id: l.cve_id,
+						package: l.package,
+						sev: UPPER(l.severity_rating),
+						ts: DATE_TIMESTAMP(l.root_introduced_at != null ? l.root_introduced_at : l.introduced_at)
+					}
+		)
+
+		// One row per distinct org + CVE + package, so a CVE present on many
+		// endpoints is counted once.
+		LET uniq = (
+			FOR o IN open_new
+				COLLECT org = o.org, cve = o.cve_id, pkg = o.package INTO g = o
+				RETURN { org, sev: g[0].sev }
+		)
+
+		FOR s IN snaps
+			COLLECT org = s.org AGGREGATE last_deployment = MAX(s.latest)
+			LET u = (FOR x IN uniq FILTER x.org == org RETURN x)
+			LET mine = (FOR o IN open_new FILTER o.org == org RETURN o)
+			LET oldest = MIN(mine[*].ts)
+			RETURN {
+				org_name: org,
+				new_total: LENGTH(u),
+				new_critical: LENGTH(FOR x IN u FILTER x.sev == "CRITICAL" RETURN 1),
+				new_high: LENGTH(FOR x IN u FILTER x.sev == "HIGH" RETURN 1),
+				new_medium: LENGTH(FOR x IN u FILTER x.sev == "MEDIUM" RETURN 1),
+				new_low: LENGTH(FOR x IN u FILTER x.sev == "LOW" RETURN 1),
+				known_exploited: null,
+				impacted_endpoints: LENGTH(UNIQUE(mine[*].endpoint)),
+				fixes_available: null,
+				last_deployment: last_deployment,
+				oldest_unresolved_days: oldest == null ? null : DATE_DIFF(oldest, DATE_NOW(), "d")
+			}
+	`
+
+	cursor, err := db.Database.Query(ctx, query, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close()
+
+	out := make(map[string]map[string]interface{})
+	for cursor.HasMore() {
+		var row map[string]interface{}
+		if _, err := cursor.ReadDocument(ctx, &row); err != nil {
+			continue
+		}
+		if name, ok := row["org_name"].(string); ok {
+			delete(row, "org_name")
+			out[name] = row
+		}
+	}
+	return out, nil
 }
 
 // ResolveReleaseTimeline returns per-version CVE severity counts for a release name.

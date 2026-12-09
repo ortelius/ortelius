@@ -77,6 +77,26 @@ var EndpointTypeCountType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// OrgPostDeploymentType holds post-deployment exposure figures for an org card:
+// open vulnerabilities disclosed after the deployed version was built.
+// known_exploited and fixes_available are nullable: they are null until the
+// backend has a data source for them, and the UI renders "-" for null values.
+var OrgPostDeploymentType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "OrgPostDeployment",
+	Fields: graphql.Fields{
+		"new_total":              &graphql.Field{Type: graphql.Int},
+		"new_critical":           &graphql.Field{Type: graphql.Int},
+		"new_high":               &graphql.Field{Type: graphql.Int},
+		"new_medium":             &graphql.Field{Type: graphql.Int},
+		"new_low":                &graphql.Field{Type: graphql.Int},
+		"known_exploited":        &graphql.Field{Type: graphql.Int},
+		"impacted_endpoints":     &graphql.Field{Type: graphql.Int},
+		"fixes_available":        &graphql.Field{Type: graphql.Int},
+		"last_deployment":        &graphql.Field{Type: graphql.String},
+		"oldest_unresolved_days": &graphql.Field{Type: graphql.Int},
+	},
+})
+
 // OrgAggregatedReleaseType represents releases aggregated by organization.
 // pending_scan is true when the org has been added via system_tracked_repos
 // but the relscanner has not yet processed it — no release records exist yet.
@@ -101,6 +121,8 @@ var OrgAggregatedReleaseType = graphql.NewObject(graphql.ObjectConfig{
 		"pending_scan":              &graphql.Field{Type: graphql.Boolean},
 		// NEW: per-type endpoint breakdown for org card badges
 		"endpoint_type_counts": &graphql.Field{Type: graphql.NewList(EndpointTypeCountType)},
+		// Null when the org has no synced deployments yet.
+		"post_deployment": &graphql.Field{Type: OrgPostDeploymentType},
 	},
 })
 
