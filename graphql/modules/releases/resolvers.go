@@ -311,20 +311,12 @@ func ResolveAffectedReleases(db database.DBConnection, severity string, org stri
 					RETURN release
 			)[0]
 			
-			LET prevVulnCount = previousRelease != null ? (
-				LET prevCveMatches = (
-					FOR cve, edge IN 1..1 OUTBOUND previousRelease release2cve
-						RETURN { cve_id: cve.id, package: edge.package_purl }
-				)
-				
-				LET prevUniqueInstances = (
-					FOR match IN prevCveMatches
-						COLLECT cveId = match.cve_id, package = match.package
-						RETURN 1
-				)
-				
-				RETURN LENGTH(prevUniqueInstances)
-			)[0] : null
+			LET prevVulnCount = previousRelease != null ? LENGTH(
+				FOR e IN release2cve OPTIONS { indexHint: "idx_release2cve_from_cover" }
+					FILTER e._from == previousRelease._id
+					COLLECT cveId = e.cve_id, package = e.package_purl
+					RETURN 1
+			) : null
 			
 			LET vulnerabilityCountDelta = prevVulnCount != null ? (vulnerabilityCount - prevVulnCount) : null
 
