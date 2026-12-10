@@ -365,6 +365,7 @@ type Query {
   # Endpoints
   syncedEndpoints(limit: Int, org: String): [SyncedEndpointWithVulns!]!
   endpointDetails(name: String!): EndpointDetails
+  criticalHighByEndpoint(org: String): [CriticalHighFinding!]!
 
   # Dashboard
   dashboardOverview: DashboardOverview
@@ -465,6 +466,15 @@ type EndpointDetails {
   total_vulnerabilities: VulnerabilityCount
   vulnerability_count_delta: Int
   releases: [EndpointRelease!]
+}
+
+# One Critical/High vulnerability on one endpoint (flat row, no per-endpoint follow-up queries)
+type CriticalHighFinding {
+  endpoint_name: String
+  cve_id: String
+  package: String
+  severity_rating: String
+  severity_score: Float
 }
 
 type EndpointRelease {

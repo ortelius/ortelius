@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"sort"
+	"strings"
 
 	"github.com/arangodb/go-driver/v2/arangodb"
 	"github.com/google/osv-scanner/pkg/models"
@@ -663,6 +665,112 @@ func ResolveSyncedEndpoints(db database.DBConnection, limit int, org string) ([]
 	}
 
 	return finalEndpoints, nil
+}
+
+// ============================================================================
+// ResolveCriticalHighByEndpoint
+// ============================================================================
+
+// criticalHighEndpointLimit caps how many endpoints are scanned by
+// ResolveCriticalHighByEndpoint. It matches the limit the dashboard has always
+// used for syncedEndpoints.
+const criticalHighEndpointLimit = 1000
+
+// ResolveCriticalHighByEndpoint returns one flat row per Critical or High
+// vulnerability on each endpoint, so the dashboard can render its
+// "Critical & High Risk Vulnerabilities by Endpoint" table with one request
+// instead of one endpointDetails request per endpoint.
+//
+// It reuses ResolveSyncedEndpoints (endpoint inventory, org filtering, current
+// release per service) and fetchReleaseVulnerabilities (the shared
+// vulnerability lookup), so the findings agree with the counts reported by
+// syncedEndpoints and endpointDetails. A CVE/package pair that appears in
+// several releases on the same endpoint is returned once.
+//
+// Rows are grouped by endpoint in syncedEndpoints order. Within an endpoint,
+// Critical comes before High, then higher score first.
+func ResolveCriticalHighByEndpoint(db database.DBConnection, org string) ([]map[string]interface{}, error) {
+	endpointList, err := ResolveSyncedEndpoints(db, criticalHighEndpointLimit, org)
+	if err != nil {
+		return nil, err
+	}
+
+	rows := []map[string]interface{}{}
+
+	// Collect the unique current releases across all endpoints.
+	uniqueReleases := make(map[string]bool)
+	var releasesToFetch []ReleaseKey
+	for _, ep := range endpointList {
+		releases, _ := ep["releases"].([]map[string]interface{})
+		for _, rel := range releases {
+			name, _ := rel["release_name"].(string)
+			version, _ := rel["release_version"].(string)
+			key := name + ":" + version
+			if uniqueReleases[key] {
+				continue
+			}
+			uniqueReleases[key] = true
+			releasesToFetch = append(releasesToFetch, ReleaseKey{Name: name, Version: version})
+		}
+	}
+
+	if len(releasesToFetch) == 0 {
+		return rows, nil
+	}
+
+	releaseVulnMap, err := fetchReleaseVulnerabilities(db, releasesToFetch)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, ep := range endpointList {
+		endpointName, _ := ep["endpoint_name"].(string)
+		releases, _ := ep["releases"].([]map[string]interface{})
+
+		var findings []map[string]interface{}
+		seen := make(map[string]bool)
+
+		for _, rel := range releases {
+			name, _ := rel["release_name"].(string)
+			version, _ := rel["release_version"].(string)
+
+			for _, v := range releaseVulnMap[name+":"+version] {
+				rating := strings.ToUpper(deriveSeverityRating(v))
+				if rating != "CRITICAL" && rating != "HIGH" {
+					continue
+				}
+
+				cveID, _ := v["cve_id"].(string)
+				pkg, _ := v["package"].(string)
+				dedupeKey := cveID + "|" + pkg
+				if seen[dedupeKey] {
+					continue
+				}
+				seen[dedupeKey] = true
+
+				score, _ := v["severity_score"].(float64)
+				findings = append(findings, map[string]interface{}{
+					"endpoint_name":   endpointName,
+					"cve_id":          cveID,
+					"package":         pkg,
+					"severity_rating": rating,
+					"severity_score":  score,
+				})
+			}
+		}
+
+		sort.SliceStable(findings, func(i, j int) bool {
+			ri, rj := findings[i]["severity_rating"].(string), findings[j]["severity_rating"].(string)
+			if ri != rj {
+				return ri == "CRITICAL"
+			}
+			return findings[i]["severity_score"].(float64) > findings[j]["severity_score"].(float64)
+		})
+
+		rows = append(rows, findings...)
+	}
+
+	return rows, nil
 }
 
 // ============================================================================

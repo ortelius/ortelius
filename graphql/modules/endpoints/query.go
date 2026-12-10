@@ -31,5 +31,15 @@ func GetQueryFields(db database.DBConnection, syncedEndpointType *graphql.Object
 				return ResolveEndpointDetails(db, name)
 			},
 		},
+		"criticalHighByEndpoint": &graphql.Field{
+			Type: graphql.NewList(CriticalHighFindingType),
+			Args: graphql.FieldConfigArgument{
+				"org": &graphql.ArgumentConfig{Type: graphql.String, DefaultValue: ""},
+			},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				org := p.Args["org"].(string)
+				return ResolveCriticalHighByEndpoint(db, org)
+			},
+		},
 	}
 }

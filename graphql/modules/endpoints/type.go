@@ -41,6 +41,19 @@ var AffectedEndpointType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// CriticalHighFindingType represents one Critical or High vulnerability found on one endpoint.
+// It is a flat row so clients can render a table without per-endpoint follow-up queries.
+var CriticalHighFindingType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "CriticalHighFinding",
+	Fields: graphql.Fields{
+		"endpoint_name":   &graphql.Field{Type: graphql.String},
+		"cve_id":          &graphql.Field{Type: graphql.String},
+		"package":         &graphql.Field{Type: graphql.String},
+		"severity_rating": &graphql.Field{Type: graphql.String},
+		"severity_score":  &graphql.Field{Type: graphql.Float},
+	},
+})
+
 // GetEndpointTypes returns endpoint types with proper circular dependency handling
 func GetEndpointTypes(vulnerabilityCountType *graphql.Object, vulnerabilityType *graphql.Object) (*graphql.Object, *graphql.Object) {
 	endpointReleaseType := graphql.NewObject(graphql.ObjectConfig{
