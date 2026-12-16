@@ -97,6 +97,22 @@ var OrgPostDeploymentType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// OrgSincePublishType holds open vulnerabilities published after each latest
+// release was built. It is computed from the release's SBOM and builddate alone,
+// so it works for open-source projects with no known deployment endpoints.
+var OrgSincePublishType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "OrgSincePublish",
+	Fields: graphql.Fields{
+		"new_total":              &graphql.Field{Type: graphql.Int},
+		"new_critical":           &graphql.Field{Type: graphql.Int},
+		"new_high":               &graphql.Field{Type: graphql.Int},
+		"new_medium":             &graphql.Field{Type: graphql.Int},
+		"new_low":                &graphql.Field{Type: graphql.Int},
+		"last_published":         &graphql.Field{Type: graphql.String},
+		"oldest_unresolved_days": &graphql.Field{Type: graphql.Int},
+	},
+})
+
 // OrgAggregatedReleaseType represents releases aggregated by organization.
 // pending_scan is true when the org has been added via system_tracked_repos
 // but the relscanner has not yet processed it — no release records exist yet.
@@ -123,6 +139,8 @@ var OrgAggregatedReleaseType = graphql.NewObject(graphql.ObjectConfig{
 		"endpoint_type_counts": &graphql.Field{Type: graphql.NewList(EndpointTypeCountType)},
 		// Null when the org has no synced deployments yet.
 		"post_deployment": &graphql.Field{Type: OrgPostDeploymentType},
+		// Null when no release has a usable builddate.
+		"since_publish": &graphql.Field{Type: OrgSincePublishType},
 	},
 })
 

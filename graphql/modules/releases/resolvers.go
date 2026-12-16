@@ -623,6 +623,37 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 				)
 				: null
 
+			// Vulnerabilities published AFTER this release was built. Needs no
+			// endpoint data: a CVE on the latest release's SBOM is open by
+			// definition (the fix is publishing a new release), and it is
+			// "new" when the CVE's published date is later than the release's
+			// builddate. Deduplicated per CVE + package like uniqueMatches.
+			LET build_ts = (
+				latest.builddate != null AND DATE_TIMESTAMP(latest.builddate) > DATE_TIMESTAMP("2000-01-01")
+					? DATE_TIMESTAMP(latest.builddate)
+					: null
+			)
+
+			LET sinceMatches = build_ts == null ? [] : (
+				FOR e IN release2cve
+					FILTER e._from == latest._id
+					FILTER severityThreshold == 0.0 OR e.cvss_base_score >= severityThreshold
+					LET pub = DOCUMENT(e._to).published
+					FILTER pub != null AND DATE_TIMESTAMP(pub) > build_ts
+					COLLECT cveId = e.cve_id, package = e.package_purl, severity = e.severity_rating
+						AGGREGATE pub_ts = MIN(DATE_TIMESTAMP(pub))
+					RETURN { cveId, package, severity, pub_ts }
+			)
+
+			LET since_sev = FIRST(
+				FOR m IN sinceMatches
+					COLLECT AGGREGATE c = SUM(m.severity == "CRITICAL" ? 1 : 0),
+					                  h = SUM(m.severity == "HIGH" ? 1 : 0),
+					                  md = SUM(m.severity == "MEDIUM" ? 1 : 0),
+					                  l = SUM(m.severity == "LOW" ? 1 : 0)
+					RETURN { c, h, md, l }
+			)
+
 			LET row = {
 				total_versions,
 				dependency_count,
@@ -635,7 +666,14 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 				critical_count: sev.c || 0,
 				high_count: sev.h || 0,
 				medium_count: sev.md || 0,
-				low_count: sev.l || 0
+				low_count: sev.l || 0,
+				build_ts: build_ts,
+				since_total: LENGTH(sinceMatches),
+				since_critical: since_sev.c || 0,
+				since_high: since_sev.h || 0,
+				since_medium: since_sev.md || 0,
+				since_low: since_sev.l || 0,
+				since_oldest_ts: LENGTH(sinceMatches) > 0 ? MIN(sinceMatches[*].pub_ts) : null
 			}
 
 			COLLECT org2 = latest.org INTO rows = row
@@ -660,6 +698,19 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 				total_dependencies: SUM(rows[*].dependency_count),
 				synced_endpoint_count: LENGTH(UNIQUE(FLATTEN(rows[*].synced_endpoint_names))),
 				vulnerability_count_delta: SUM(rows[*].vulnerability_count_delta),
+				// Null when no release has a usable builddate, so the UI can
+				// tell "no data" from "zero new vulnerabilities".
+				since_publish: LENGTH(rows[* FILTER CURRENT.build_ts != null]) == 0 ? null : {
+					new_total: SUM(rows[*].since_total),
+					new_critical: SUM(rows[*].since_critical),
+					new_high: SUM(rows[*].since_high),
+					new_medium: SUM(rows[*].since_medium),
+					new_low: SUM(rows[*].since_low),
+					last_published: DATE_ISO8601(MAX(rows[*].build_ts)),
+					oldest_unresolved_days: MIN(rows[*].since_oldest_ts) == null
+						? null
+						: DATE_DIFF(MIN(rows[*].since_oldest_ts), DATE_NOW(), "d")
+				},
 				pending_scan: false,
 				// Merge per-type counts across all releases in the org.
 				// Sums counts by label so [kubernetes:10, kubernetes:5] → [kubernetes:15].
