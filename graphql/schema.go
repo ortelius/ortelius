@@ -6,6 +6,7 @@ import (
 	"github.com/ortelius/ortelius/v12/database"
 	"github.com/ortelius/ortelius/v12/graphql/modules/dashboard"
 	"github.com/ortelius/ortelius/v12/graphql/modules/endpoints"
+	"github.com/ortelius/ortelius/v12/graphql/modules/exposure"
 	"github.com/ortelius/ortelius/v12/graphql/modules/releases"
 	"github.com/ortelius/ortelius/v12/graphql/modules/scorecard"
 	"github.com/ortelius/ortelius/v12/graphql/modules/users"
@@ -60,6 +61,11 @@ func CreateSchema() (graphql.Schema, error) {
 
 	// Add Dashboard queries
 	for k, v := range dashboard.GetQueryFields(db) {
+		queryFields[k] = v
+	}
+
+	// Add Post-Release Vulnerability Exposure report queries
+	for k, v := range exposure.GetQueryFields(db) {
 		queryFields[k] = v
 	}
 
