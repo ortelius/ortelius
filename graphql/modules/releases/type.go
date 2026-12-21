@@ -187,6 +187,18 @@ func GetReleaseType(db database.DBConnection, vulnerabilityType *graphql.Object,
 				release, _ := p.Source.(model.ProjectRelease)
 				return release.GitTag, nil
 			}},
+			"release_source": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				release, _ := p.Source.(model.ProjectRelease)
+				return release.ReleaseSource, nil
+			}},
+			"is_fork": &graphql.Field{Type: graphql.Boolean, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				release, _ := p.Source.(model.ProjectRelease)
+				return release.IsFork, nil
+			}},
+			"upstream_repo": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				release, _ := p.Source.(model.ProjectRelease)
+				return release.UpstreamRepo, nil
+			}},
 			"git_repo": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 				release, _ := p.Source.(model.ProjectRelease)
 				return release.GitRepo, nil

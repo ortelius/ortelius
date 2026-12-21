@@ -57,6 +57,15 @@ type ProjectRelease struct {
 	VulnerabilityCount       int                   `json:"vulnerability_count,omitempty"`
 	PrevVersionVulnCount     int                   `json:"prev_version_vuln_count,omitempty"`
 
+	// Release provenance. ReleaseSource records how the release was discovered
+	// ("github_release", "git_tag" or "workflow_build"); empty on older records.
+	// A "git_tag" release is a versioned source snapshot, not evidence that a
+	// package was published to a registry. IsFork and UpstreamRepo
+	// ("owner/repo") identify fork-derived releases.
+	ReleaseSource string `json:"release_source,omitempty"`
+	IsFork        bool   `json:"is_fork,omitempty"`
+	UpstreamRepo  string `json:"upstream_repo,omitempty"`
+
 	// Parsed name components
 	Org       string   `json:"org,omitempty"`       // Organization name parsed from name field
 	Path      []string `json:"path,omitempty"`      // Path components parsed from name field
