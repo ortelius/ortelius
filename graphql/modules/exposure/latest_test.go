@@ -47,3 +47,27 @@ func TestCountSince(t *testing.T) {
 		t.Fatalf("zero Since must count nothing, got %d", got)
 	}
 }
+
+func TestCountByProject(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	since := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	after := since.AddDate(0, 1, 0)
+	cve := func(id string) Association { return Association{ID: id, DisclosedAt: after, Severity: "HIGH"} }
+
+	total, got := CountByProject([]Latest{
+		{Org: "o", Project: "a", Version: "1", Since: since, Associations: []Association{cve("CVE-1")}},
+		{Org: "o", Project: "b", Version: "2", Endpoint: "prod", Since: since, Associations: []Association{cve("CVE-1"), cve("CVE-2")}},
+		{Org: "o", Project: "clean", Version: "3", Since: since},
+	}, nil, nil, now)
+
+	if total != 2 {
+		t.Fatalf("total = %d, want 2", total)
+	}
+	want := []ProjectCount{
+		{Org: "o", Project: "b", Version: "2", Endpoint: "prod", Count: 2},
+		{Org: "o", Project: "a", Version: "1", Count: 1},
+	}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("breakdown = %+v, want %+v", got, want)
+	}
+}

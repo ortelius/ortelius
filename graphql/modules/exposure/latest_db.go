@@ -36,7 +36,7 @@ FOR r IN release
 				package: e.package_base
 			}
 	)
-	RETURN { project: project, version: latest.version, since: DATE_ISO8601(latest.since), assoc: assoc }
+	RETURN { org: org, project: project, version: latest.version, since: DATE_ISO8601(latest.since), assoc: assoc }
 `
 
 // latestDeploymentQuery is the same, counting from the time each project's most
@@ -47,13 +47,16 @@ FOR r IN release
 	FILTER (@mine ? r.org IN @userOrgs : r.is_public == true)
 	FILTER @org == "" OR r.org == @org
 	FILTER @project == "" OR r.name == @project
-	LET dts = MAX(
+	LET lastSync = FIRST(
 		FOR s IN sync OPTIONS { indexHint: "sync_release_name_version" }
 			FILTER s.release_name == r.name AND s.release_version == r.version
-			RETURN DATE_TIMESTAMP(s.synced_at)
+			SORT DATE_TIMESTAMP(s.synced_at) DESC
+			LIMIT 1
+			RETURN { ts: DATE_TIMESTAMP(s.synced_at), endpoint: s.endpoint_name }
 	)
+	LET dts = lastSync.ts
 	FILTER dts != null AND dts <= @nowTs
-	COLLECT org = r.org, project = r.name INTO g = { key: r._id, version: r.version, since: dts }
+	COLLECT org = r.org, project = r.name INTO g = { key: r._id, version: r.version, since: dts, endpoint: lastSync.endpoint }
 	LET latest = FIRST(FOR x IN g SORT x.since DESC LIMIT 1 RETURN x)
 	LET assoc = (
 		FOR e IN release2cve OPTIONS { indexHint: "idx_release2cve_from_cover" }
@@ -68,14 +71,16 @@ FOR r IN release
 				package: e.package_base
 			}
 	)
-	RETURN { project: project, version: latest.version, since: DATE_ISO8601(latest.since), assoc: assoc }
+	RETURN { org: org, project: project, version: latest.version, endpoint: latest.endpoint, since: DATE_ISO8601(latest.since), assoc: assoc }
 `
 
 type latestRow struct {
-	Project string  `json:"project"`
-	Version string  `json:"version"`
-	Since   *string `json:"since"`
-	Assoc   []struct {
+	Org      string  `json:"org"`
+	Project  string  `json:"project"`
+	Endpoint string  `json:"endpoint"`
+	Version  string  `json:"version"`
+	Since    *string `json:"since"`
+	Assoc    []struct {
 		ID        string   `json:"id"`
 		Aliases   []string `json:"aliases"`
 		Published *string  `json:"published"`
@@ -109,7 +114,7 @@ func loadLatest(ctx context.Context, db database.DBConnection, query string, p P
 		if _, err := cursor.ReadDocument(ctx, &row); err != nil {
 			return nil, err
 		}
-		l := Latest{Project: row.Project, Version: row.Version, Since: parseTS(row.Since)}
+		l := Latest{Org: row.Org, Endpoint: row.Endpoint, Project: row.Project, Version: row.Version, Since: parseTS(row.Since)}
 		for _, a := range row.Assoc {
 			l.Associations = append(l.Associations, Association{
 				ID: a.ID, Aliases: a.Aliases, DisclosedAt: parseTS(a.Published),
@@ -139,11 +144,12 @@ func fillSinceLatest(ctx context.Context, db database.DBConnection, p Params, us
 		return err
 	}
 
-	s.CVEsSinceLastRelease = CountSince(rel, p.Severities, known, now)
+	s.CVEsSinceLastRelease, s.ReleaseBreakdown = CountByProject(rel, p.Severities, known, now)
 	s.LastReleaseProjects = len(rel)
 	s.LastDeploymentProjects = len(dep)
 	if len(dep) > 0 {
-		n := CountSince(dep, p.Severities, known, now)
+		n, breakdown := CountByProject(dep, p.Severities, known, now)
+		s.DeploymentBreakdown = breakdown
 		s.CVEsSinceLastDeploy = &n
 	}
 	return nil

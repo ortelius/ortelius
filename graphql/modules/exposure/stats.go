@@ -141,6 +141,9 @@ type Summary struct {
 	LastReleaseProjects    int  `json:"last_release_projects"`
 	CVEsSinceLastDeploy    *int `json:"cves_since_last_deployment"` // nil: no deployment data
 	LastDeploymentProjects int  `json:"last_deployment_projects"`
+	// The projects behind the two counts above.
+	ReleaseBreakdown    []ProjectCount `json:"last_release_breakdown"`
+	DeploymentBreakdown []ProjectCount `json:"last_deployment_breakdown"`
 }
 
 // CurvePoint is one x position on an exposure curve.
