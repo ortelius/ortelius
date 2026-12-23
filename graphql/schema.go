@@ -9,6 +9,7 @@ import (
 	"github.com/ortelius/ortelius/v12/graphql/modules/exposure"
 	"github.com/ortelius/ortelius/v12/graphql/modules/releases"
 	"github.com/ortelius/ortelius/v12/graphql/modules/scorecard"
+	"github.com/ortelius/ortelius/v12/graphql/modules/suggestions"
 	"github.com/ortelius/ortelius/v12/graphql/modules/users"
 	"github.com/ortelius/ortelius/v12/graphql/modules/vulnerabilities"
 )
@@ -66,6 +67,11 @@ func CreateSchema() (graphql.Schema, error) {
 
 	// Add Post-Release Vulnerability Exposure report queries
 	for k, v := range exposure.GetQueryFields(db) {
+		queryFields[k] = v
+	}
+
+	// Add the Suggested Organizations report query
+	for k, v := range suggestions.GetQueryFields(db) {
 		queryFields[k] = v
 	}
 
