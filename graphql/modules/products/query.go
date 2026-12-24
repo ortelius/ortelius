@@ -42,6 +42,37 @@ var productType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+var suggestedType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "SuggestedRelease",
+	Fields: graphql.Fields{
+		"name":                &graphql.Field{Type: graphql.String},
+		"provider":            &graphql.Field{Type: graphql.String},
+		"versions":            &graphql.Field{Type: graphql.NewList(graphql.String)},
+		"sbom_version":        &graphql.Field{Type: graphql.String},
+		"used_by":             &graphql.Field{Type: graphql.NewList(graphql.String)},
+		"packages":            &graphql.Field{Type: graphql.NewList(graphql.String)},
+		"package_count":       &graphql.Field{Type: graphql.Int},
+		"vulnerability_count": &graphql.Field{Type: graphql.Int},
+		"critical":            &graphql.Field{Type: graphql.Int},
+		"high":                &graphql.Field{Type: graphql.Int},
+		"medium":              &graphql.Field{Type: graphql.Int},
+		"low":                 &graphql.Field{Type: graphql.Int},
+	},
+})
+
+var suggestionReportType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "ProductSuggestions",
+	Fields: graphql.Fields{
+		"releases_analyzed":     &graphql.Field{Type: graphql.Int},
+		"releases_without_sbom": &graphql.Field{Type: graphql.Int},
+		"packages_total":        &graphql.Field{Type: graphql.Int},
+		"packages_mapped":       &graphql.Field{Type: graphql.Int},
+		"available":             &graphql.Field{Type: graphql.NewList(suggestedType)},
+		"not_tracked":           &graphql.Field{Type: graphql.NewList(suggestedType)},
+		"not_tracked_total":     &graphql.Field{Type: graphql.Int},
+	},
+})
+
 func required() *graphql.ArgumentConfig {
 	return &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)}
 }
@@ -65,6 +96,13 @@ func GetQueryFields(db database.DBConnection) graphql.Fields {
 			Args: graphql.FieldConfigArgument{"key": required()},
 			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 				return getProduct(p.Context, db, arg(p, "key"))
+			},
+		},
+		"productSuggestions": &graphql.Field{
+			Type: suggestionReportType,
+			Args: graphql.FieldConfigArgument{"key": required()},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return productSuggestions(p.Context, db, arg(p, "key"))
 			},
 		},
 		"releaseCandidates": &graphql.Field{

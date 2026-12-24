@@ -159,6 +159,9 @@ func repoFromPurl(purl string) (Repo, bool) {
 	return Repo{}, false
 }
 
+// BasePurl is the versionless package URL that vulnerabilities are tied to.
+func BasePurl(purl string) string { return basePurl(purl) }
+
 func basePurl(purl string) string {
 	cleaned, err := util.CleanPURL(purl)
 	if err != nil {
