@@ -11,6 +11,9 @@
 
 replicaCount: 1
 
+ingress:
+  type: glb
+
 image:
   repository: quay.io/ortelius/backend
   tag: main-v10.0.92-g2eebd3
