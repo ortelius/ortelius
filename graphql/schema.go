@@ -7,6 +7,7 @@ import (
 	"github.com/ortelius/ortelius/v12/graphql/modules/dashboard"
 	"github.com/ortelius/ortelius/v12/graphql/modules/endpoints"
 	"github.com/ortelius/ortelius/v12/graphql/modules/exposure"
+	"github.com/ortelius/ortelius/v12/graphql/modules/products"
 	"github.com/ortelius/ortelius/v12/graphql/modules/releases"
 	"github.com/ortelius/ortelius/v12/graphql/modules/scorecard"
 	"github.com/ortelius/ortelius/v12/graphql/modules/suggestions"
@@ -85,6 +86,11 @@ func CreateSchema() (graphql.Schema, error) {
 		queryFields[k] = v
 	}
 
+	// Add product queries (myProducts, product, releaseCandidates)
+	for k, v := range products.GetQueryFields(db) {
+		queryFields[k] = v
+	}
+
 	// Note: Scorecard data is accessed via release.scorecard_result field
 	// No dedicated scorecard queries needed
 
@@ -95,11 +101,13 @@ func CreateSchema() (graphql.Schema, error) {
 	})
 
 	// Step 7: Build unified mutation fields from all modules.
-	// This is currently the only module contributing mutations; the schema
-	// previously had no mutation root at all.
 	mutationFields := graphql.Fields{}
 
 	for k, v := range users.GetMutationFields(db) {
+		mutationFields[k] = v
+	}
+
+	for k, v := range products.GetMutationFields(db) {
 		mutationFields[k] = v
 	}
 
