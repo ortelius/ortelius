@@ -331,6 +331,8 @@ func GetReleaseType(db database.DBConnection, vulnerabilityType *graphql.Object,
 				},
 			},
 
+			"dependencies": dependenciesField(db),
+
 			"dependency_count": &graphql.Field{
 				Type: graphql.Int,
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {

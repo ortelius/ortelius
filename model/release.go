@@ -71,6 +71,20 @@ type ProjectRelease struct {
 	Path      []string `json:"path,omitempty"`      // Path components parsed from name field
 	Shortname string   `json:"shortname,omitempty"` // Short name parsed from name field
 	IsPublic  bool     `json:"is_public"`           // Whether the release is public (default: true)
+
+	// Releases of the images referenced by this release's Helm charts,
+	// recorded by the scanner. Kept here rather than in the SBOM, which can be
+	// shared by releases that deploy different images.
+	Dependencies []ReleaseDependency `json:"dependencies,omitempty"`
+}
+
+// ReleaseDependency is one child release of a Helm chart release.
+type ReleaseDependency struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Chart   string `json:"chart,omitempty"` // chart and subchart path, e.g. "platform/ortelius"
+	Image   string `json:"image"`
+	Digest  string `json:"digest,omitempty"`
 }
 
 // ScorecardAPIResponse represents the JSON response from the OpenSSF Scorecard API.
