@@ -10,6 +10,7 @@ if [ $# -lt 1 ]; then
 	exit 1
 fi
 
+
 ADMIN_PASSWORD="$1"
 BASE_URL="${2:-http://localhost:3000/api/v1}"
 RBAC_FILE="${3:-config/rbac.yaml}"
