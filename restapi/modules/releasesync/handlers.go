@@ -99,6 +99,14 @@ func PostSyncWithEndpoint(db database.DBConnection) fiber.Handler {
 			})
 		}
 
+		names := make([]string, 0, len(results))
+		for _, result := range results {
+			names = append(names, result.Name)
+		}
+		if err := database.RefreshReleaseStats(ctx, db.Database, names...); err != nil {
+			fmt.Printf("[WARN] %v\n", err)
+		}
+
 		// Step 4: PARTIAL SYNC - Sweep and resurrect ONLY releases in the payload
 		// Releases NOT in the payload are preserved (unchanged)
 		for releaseName, releaseVersion := range updatedReleases {

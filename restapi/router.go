@@ -40,6 +40,14 @@ func SetupRoutes(app *fiber.App, db database.DBConnection, schema graphql.Schema
 		}
 	}()
 
+	// Recompute every release's stats, which fills the collection on first
+	// start and repairs anything a failed refresh left stale.
+	go func() {
+		if err := database.RefreshAllReleaseStats(context.Background(), db.Database); err != nil {
+			log.Printf("WARNING: %v", err)
+		}
+	}()
+
 	// OIDC providers (Google now; Authentik/Okta register the same way once
 	// their env vars are set - see LoadOIDCProvidersFromEnv) and GitHub's
 	// separate OAuth2 sign-in app.

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -112,6 +113,11 @@ func ProcessReleaseIngestion(ctx context.Context, db database.DBConnection, rel 
 
 	if err := LinkReleaseToExistingCVEs(ctx, db, releaseID, rel.Key); err != nil {
 		return "", fmt.Errorf("error linking release to CVEs: %w", err)
+	}
+
+	// Stats are derived data: a failure leaves them stale, not the release.
+	if err := database.RefreshReleaseStats(ctx, db.Database, rel.Name); err != nil {
+		log.Printf("release %s %s: %v", rel.Name, rel.Version, err)
 	}
 
 	return releaseID, nil
@@ -839,6 +845,15 @@ func linkOneCVEToExistingReleases(ctx context.Context, db database.DBConnection,
 	}
 	if err := writeRelease2CVEEdges(ctx, db, edges); err != nil {
 		return 0, err
+	}
+	linked := make([]string, 0, len(edges))
+	for _, edge := range edges {
+		if from, ok := edge["_from"].(string); ok {
+			linked = append(linked, from)
+		}
+	}
+	if err := database.RefreshReleaseStatsByID(ctx, db.Database, linked); err != nil {
+		return len(edges), err
 	}
 	return len(edges), nil
 }

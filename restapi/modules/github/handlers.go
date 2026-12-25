@@ -221,6 +221,9 @@ func OnboardRepos(db database.DBConnection) fiber.Handler {
 					} else {
 						errors = append(errors, fmt.Sprintf("%s: failed to sync gitops endpoint: %v", fullRepoName, syncErr))
 					}
+					if err := database.RefreshReleaseStats(ctx, db.Database, fullRepoName); err != nil {
+						errors = append(errors, fmt.Sprintf("%s: %v", fullRepoName, err))
+					}
 				}
 			}
 		}

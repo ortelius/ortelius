@@ -166,7 +166,7 @@ func InitializeDatabase() DBConnection {
 	//
 
 	collections = make(map[string]arangodb.Collection)
-	collectionNames := []string{"release", "sbom", "purl", "cve", "endpoint", "sync", "metadata", "cve_lifecycle", "users", "invitations", "roles", "orgs", "system_tracked_repos", "product"}
+	collectionNames := []string{"release", "sbom", "purl", "cve", "endpoint", "sync", "metadata", "cve_lifecycle", "users", "invitations", "roles", "orgs", "system_tracked_repos", "product", "release_stats"}
 
 	for _, collectionName := range collectionNames {
 		var col arangodb.Collection

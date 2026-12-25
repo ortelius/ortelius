@@ -498,8 +498,6 @@ func convertToModelsAffected(allAffected []map[string]interface{}) []models.Affe
 // records yet — these appear as pending cards in the UI.
 func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, username string) ([]interface{}, error) {
 	ctx := context.Background()
-	severityScore := util.GetSeverityScore(severity)
-
 	userOrgs := []string{}
 
 	if username != "" {
@@ -520,7 +518,6 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 	}
 
 	query := `
-		LET severityThreshold = @severityScore
 		LET userOrgs = @user_orgs
 
 		// Built once, reused by every release row below — replaces a per-row
@@ -534,43 +531,11 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 
 			LET latest = r
 
-			LET total_versions = LENGTH(FOR v IN release FILTER v.name == latest.name RETURN 1)
+			// Computed at ingestion; see database.RefreshReleaseStats.
+			LET stats = DOCUMENT("release_stats", latest._key)
+			LET sev = stats.by_severity[@severity_key]
 
-			LET previous = (
-				FOR v IN release
-					FILTER v.name == latest.name AND v._key != latest._key
-					SORT v.version_major DESC,
-						 v.version_minor DESC,
-						 v.version_patch DESC,
-						 v.version_prerelease ASC,
-						 v.version DESC
-					LIMIT 1
-					RETURN v
-			)[0]
-
-			LET sbomData = FIRST(
-				FOR s IN 1..1 OUTBOUND latest release2sbom
-					LIMIT 1
-					RETURN s._id
-			)
-
-			LET dependency_count = sbomData != null
-				? LENGTH(
-					FOR edge IN sbom2purl
-						FILTER edge._from == sbomData
-						COLLECT fullPurl = edge.full_purl
-						RETURN 1
-				)
-				: 0
-
-			// Single sync scan feeds both synced_endpoint_names and
-			// endpoint_type_counts below — was two separate identically-
-			// filtered scans (one of which also re-joined to endpoint per row).
-			LET synced_endpoint_names = (
-				FOR s IN sync
-					FILTER s.release_name == latest.name AND s.release_version == latest.version
-					RETURN s.endpoint_name
-			)
+			LET synced_endpoint_names = stats.synced_endpoint_names || []
 
 			// Per-type endpoint counts for org card badges, derived from
 			// synced_endpoint_names via ep_map instead of a second sync scan
@@ -587,93 +552,34 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 					RETURN { label, count: type_count }
 			)
 
-			LET cveMatches = (
-				FOR e IN release2cve OPTIONS { indexHint: "idx_release2cve_from_cover" }
-					FILTER e._from == latest._id
-					FILTER severityThreshold == 0.0 OR e.cvss_base_score >= severityThreshold
-					RETURN {
-						cveId: e.cve_id,
-						package: e.package_purl,
-						severity: e.severity_rating,
-						score: e.cvss_base_score
-					}
-			)
-
-			LET uniqueMatches = (
-				FOR m IN cveMatches
-					COLLECT cveId = m.cveId, package = m.package, severity = m.severity
-					RETURN { cveId, package, severity }
-			)
-
-			LET sev = FIRST(
-				FOR m IN uniqueMatches
-					COLLECT AGGREGATE c = SUM(m.severity == "CRITICAL" ? 1 : 0),
-					                  h = SUM(m.severity == "HIGH" ? 1 : 0),
-					                  md = SUM(m.severity == "MEDIUM" ? 1 : 0),
-					                  l = SUM(m.severity == "LOW" ? 1 : 0)
-					RETURN { c, h, md, l }
-			)
-
-			LET prevVulnCount = previous != null
-				? LENGTH(
-					FOR e IN release2cve OPTIONS { indexHint: "idx_release2cve_from_cover" }
-						FILTER e._from == previous._id
-						COLLECT cveId = e.cve_id, package = e.package_purl
-						RETURN 1
-				)
-				: null
-
-			// Vulnerabilities published AFTER this release was built. Needs no
-			// endpoint data: a CVE on the latest release's SBOM is open by
-			// definition (the fix is publishing a new release), and it is
-			// "new" when the CVE's published date is later than the release's
-			// builddate. Deduplicated per CVE + package like uniqueMatches.
 			LET build_ts = (
 				latest.builddate != null AND DATE_TIMESTAMP(latest.builddate) > DATE_TIMESTAMP("2000-01-01")
 					? DATE_TIMESTAMP(latest.builddate)
 					: null
 			)
 
-			LET sinceMatches = build_ts == null ? [] : (
-				FOR e IN release2cve
-					FILTER e._from == latest._id
-					FILTER severityThreshold == 0.0 OR e.cvss_base_score >= severityThreshold
-					LET pub = DOCUMENT(e._to).published
-					FILTER pub != null AND DATE_TIMESTAMP(pub) > build_ts
-					COLLECT cveId = e.cve_id, package = e.package_purl, severity = e.severity_rating
-						AGGREGATE pub_ts = MIN(DATE_TIMESTAMP(pub))
-					RETURN { cveId, package, severity, pub_ts }
-			)
-
-			LET since_sev = FIRST(
-				FOR m IN sinceMatches
-					COLLECT AGGREGATE c = SUM(m.severity == "CRITICAL" ? 1 : 0),
-					                  h = SUM(m.severity == "HIGH" ? 1 : 0),
-					                  md = SUM(m.severity == "MEDIUM" ? 1 : 0),
-					                  l = SUM(m.severity == "LOW" ? 1 : 0)
-					RETURN { c, h, md, l }
-			)
-
 			LET row = {
-				total_versions,
-				dependency_count,
+				total_versions: stats.total_versions || 0,
+				dependency_count: stats.dependency_count || 0,
 				synced_endpoint_names,
 				endpoint_type_counts,
-				vulnerability_count: LENGTH(uniqueMatches),
-				vulnerability_count_delta: prevVulnCount != null ? (LENGTH(uniqueMatches) - prevVulnCount) : null,
-				max_severity: LENGTH(cveMatches) > 0 ? MAX(cveMatches[*].score) : 0,
+				vulnerability_count: sev.vulnerability_count || 0,
+				vulnerability_count_delta: stats.previous_vulnerability_count != null
+					? ((sev.vulnerability_count || 0) - stats.previous_vulnerability_count)
+					: null,
+				max_severity: sev.max_severity || 0,
 				scorecard_score: latest.openssf_scorecard_score,
-				critical_count: sev.c || 0,
-				high_count: sev.h || 0,
-				medium_count: sev.md || 0,
-				low_count: sev.l || 0,
+				critical_count: sev.critical || 0,
+				high_count: sev.high || 0,
+				medium_count: sev.medium || 0,
+				low_count: sev.low || 0,
 				build_ts: build_ts,
-				since_total: LENGTH(sinceMatches),
-				since_critical: since_sev.c || 0,
-				since_high: since_sev.h || 0,
-				since_medium: since_sev.md || 0,
-				since_low: since_sev.l || 0,
-				since_oldest_ts: LENGTH(sinceMatches) > 0 ? MIN(sinceMatches[*].pub_ts) : null
+				since_total: sev.since_total || 0,
+				since_critical: sev.since_critical || 0,
+				since_high: sev.since_high || 0,
+				since_medium: sev.since_medium || 0,
+				since_low: sev.since_low || 0,
+				since_oldest_ts: sev.since_oldest_ts
 			}
 
 			COLLECT org2 = latest.org INTO rows = row
@@ -725,8 +631,8 @@ func ResolveOrgAggregatedReleases(db database.DBConnection, severity string, use
 
 	cursor, err := db.Database.Query(ctx, query, &arangodb.QueryOptions{
 		BindVars: map[string]interface{}{
-			"severityScore": severityScore,
-			"user_orgs":     userOrgs,
+			"severity_key": database.SeverityStatsKey(severity),
+			"user_orgs":    userOrgs,
 		},
 	})
 	if err != nil {
